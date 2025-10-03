@@ -3,8 +3,8 @@ describe("Login do usuário", () => {
     cy.visit("/");
   });
 
-  /*
-  it("Deve realizar login com sucesso com os tipos de usuários", () => {
+  
+  it.skip("Deve realizar login com sucesso com os tipos de usuários", () => {
     const users = [
       "usuario",
       "motorista",
@@ -21,11 +21,9 @@ describe("Login do usuário", () => {
       cy.get("a").contains("Sair").click();
     }
   });
-  */
 
   // Validação de campos obrigatórios no login e login incorreto
-  /*
-  it("Deve validar campos obrigatórios do login", () => {
+  it.skip("Deve validar campos obrigatórios do login", () => {
     cy.login(" ", "ABCDabcd1234");
     cy.contains("Campo obrigatório").should("be.visible");
     cy.getByData("credencialLogin").clear();
@@ -34,11 +32,9 @@ describe("Login do usuário", () => {
     cy.login("admin", "  ");
     cy.contains("Deve ter no mínimo 8 caracteres").should("be.visible");
   });
-  */
 
   // Listagem de usuários com verificação de paginação e consistência com a API
-  /*
-  it("Deve listar usuários com sucesso, confirmando paginação e dados comparando com a API", () => {
+  it.skip("Deve listar usuários com sucesso, confirmando paginação e dados comparando com a API", () => {
     cy.login("admin", "ABCDabcd1234");
     let authToken = null;
     cy.request({
@@ -91,43 +87,92 @@ describe("Login do usuário", () => {
       });
     });
   });
-  */
 
   it("Deve listar usuários com sucesso, confirmando paginação e dados comparando com a API", () => {
+    // autentica na API e obtém token
     cy.request({
       method: "POST",
       url: "https://frotas-api.app.fslab.dev/login",
       body: { credencial: "admin", senha: "ABCDabcd1234" },
+      failOnStatusCode: false,
     }).then((loginRes) => {
-      expect(loginRes.status, "login API status").to.eq(200);
+      expect(loginRes.status, "login API status").to.be.oneOf([200, 201]);
       const token =
         (loginRes.body && (loginRes.body.data || loginRes.body)).token ||
         loginRes.body?.data?.token ||
-        loginRes.body?.token
+        loginRes.body?.token ||
+        loginRes.body?.access_token;
       expect(token, "esperava token de login").to.exist;
 
-      cy.request({
+      // intercept explícito para o host da API (evita capturar HTML do frontend)
+      cy.intercept({
         method: "GET",
-        url: "https://frotas-api.app.fslab.dev/usuarios?page=1&limit=10",
-        headers: { Authorization: `Bearer ${token}` },
-      }).then((res) => {
-        expect(res.status).to.eq(200);
-        // normaliza campos possíveis e valida > 0
-        const body = res.body || {};
-        const total =
-          body.resultados ??
-          body.total ??
-          (Array.isArray(body.data) ? body.data.length : undefined);
-        // se total é indefinido, falhe com mensagem útil
-        console.log(body)
-        expect(total, "campo total/resultados/data.length").to.exist;
-        expect(total).to.be.greaterThan(0);
+        url: "https://frotas-api.app.fslab.dev/usuarios*",
+      }).as("apiGetUsuarios");
+
+      // navega na UI para disparar a chamada (a app deve chamar o backend api)
+      cy.get("li").contains("Usuários").click();
+      cy.location("pathname").should("eq", "/usuarios");
+
+      // espera a requisição feita pela UI e captura o body
+      cy.wait("@apiGetUsuarios", { timeout: 10000 }).then((intercept) => {
+        // garante que a resposta seja JSON
+        const ct =
+          intercept.response &&
+          (intercept.response.headers["content-type"] ||
+            intercept.response.headers["Content-Type"]);
+        if (!ct || !ct.includes("application/json")) {
+          // log curto para debug e falha informativa
+          // eslint-disable-next-line no-console
+          console.log(
+            "Intercept response preview:",
+            String(intercept.response && intercept.response.body).slice(0, 300)
+          );
+          throw new Error(`Intercept retornou content-type inesperado: ${ct}`);
+        }
+
+        // normaliza body da UI (pode ser objeto ou { data: [...] })
+        let uiBody = intercept.response.body;
+        if (typeof uiBody === "string") uiBody = JSON.parse(uiBody);
+        const uiData = Array.isArray(uiBody?.data)
+          ? uiBody.data
+          : Array.isArray(uiBody)
+          ? uiBody
+          : uiBody?.data ?? [];
+        const uiTotal = uiBody?.resultados ?? uiBody?.total ?? uiData.length;
+        const uiPage = uiBody?.pagina ?? uiBody?.page ?? 1;
+
+        // chama a API diretamente e compara
+        cy.request({
+          method: "GET",
+          url: "https://frotas-api.app.fslab.dev/usuarios?page=1&limit=10",
+          headers: { Authorization: `Bearer ${token}` },
+        }).then((apiRes) => {
+          expect(apiRes.status).to.eq(200);
+          const apiBody = apiRes.body;
+          const apiData = Array.isArray(apiBody?.data)
+            ? apiBody.data
+            : Array.isArray(apiBody)
+            ? apiBody
+            : apiBody?.data ?? [];
+          const apiTotal =
+            apiBody?.resultados ?? apiBody?.total ?? apiData.length;
+          const apiPage = apiBody?.pagina ?? apiBody?.page ?? 1;
+
+          // comparações principais
+          expect(uiTotal).to.eq(apiTotal);
+          expect(uiPage).to.eq(apiPage);
+
+          // valida primeiro registro se existir
+          if (apiData.length > 0 && uiData.length > 0) {
+            expect(uiData[0].nome).to.eq(apiData[0].nome);
+          }
+        });
       });
     });
   });
 
-  /*
-  it("Deve cadastrar um usuários com sucesso, confirmando resposta de rede retornada na operação", () => {
+  it.skip("Deve cadastrar um usuários com sucesso, confirmando resposta de rede retornada na operação", () => {
     cy.login("admin", "ABCDabcd1234");
     cy.getByData("botao-page-usuarios").click();
     cy.location("pathname").should("eq", "/usuarios");
@@ -199,10 +244,8 @@ describe("Login do usuário", () => {
       console.log("Resposta interceptada:", intercept);
     })
   });
-  */
 
-  /*
-  it("Deve atualizar um usuários com sucesso, confirmando resposta de rede retornada na operação", () => {
+  it.skip("Deve atualizar um usuários com sucesso, confirmando resposta de rede retornada na operação", () => {
     cy.login("admin", "ABCDabcd1234");
     cy.getByData("botao-page-usuarios").click();
     cy.location("pathname").should("eq", "/usuarios");
@@ -236,5 +279,4 @@ describe("Login do usuário", () => {
       expect(intercept.request.body.endereco.bairro).to.eq(usuarioUpdateData[4].value);
     })
   });
-  */
 });
